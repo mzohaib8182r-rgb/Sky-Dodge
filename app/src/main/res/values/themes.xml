@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.SkyDodge" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sky_background</item>
+        <item name="android:statusBarColor">@color/sky_background</item>
+        <item name="android:navigationBarColor">@color/sky_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
