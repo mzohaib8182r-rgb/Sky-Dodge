@@ -28,6 +28,9 @@ public class GameView extends View {
     private static final int STATE_RUNNING = 1;
     private static final int STATE_OVER = 2;
 
+    private static final int MAX_LEVEL = 100;
+    private static final int LEVEL_STEP = 5;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -54,8 +57,11 @@ public class GameView extends View {
     private int state = STATE_READY;
     private int score;
     private int best;
+    private int level = 1;
+    private int passed;
     private boolean newBest;
     private float spawnTimer;
+    private float levelBannerTimer;
 
     private float[] starX = new float[0];
     private float[] starY = new float[0];
@@ -208,6 +214,9 @@ public class GameView extends View {
     private void update(float dt) {
         flamePhase += dt * 14f;
         updateStars(dt);
+        if (levelBannerTimer > 0f) {
+            levelBannerTimer = Math.max(0f, levelBannerTimer - dt);
+        }
 
         prevShipX = shipX;
         float follow = Math.min(1f, dt * 14f);
@@ -218,7 +227,7 @@ public class GameView extends View {
         spawnTimer -= dt;
         if (spawnTimer <= 0f) {
             spawnObstacle();
-            spawnTimer = Math.max(0.30f, 0.95f - score * 0.012f);
+            spawnTimer = spawnInterval();
         }
 
         Iterator<Obstacle> iterator = obstacles.iterator();
@@ -228,7 +237,7 @@ public class GameView extends View {
             obstacle.rot += obstacle.rotSpeed * dt;
             if (obstacle.y - obstacle.r > h) {
                 iterator.remove();
-                score++;
+                onObstaclePassed();
                 continue;
             }
             if (hitsShip(obstacle)) {
@@ -245,8 +254,27 @@ public class GameView extends View {
         }
         float x = radius + random.nextFloat() * Math.max(1f, w - radius * 2f);
         float y = -radius - dp(10);
-        float speed = h * (0.42f + Math.min(0.95f, score * 0.018f));
+        float speed = h * (0.42f + 0.48f * levelProgress());
         obstacles.add(new Obstacle(x, y, radius, speed, random));
+    }
+
+    private float levelProgress() {
+        return (level - 1) / (float) (MAX_LEVEL - 1);
+    }
+
+    private float spawnInterval() {
+        return Math.max(0.35f, 0.95f - 0.60f * levelProgress());
+    }
+
+    private void onObstaclePassed() {
+        score++;
+        passed++;
+        int nextLevel = Math.min(MAX_LEVEL, 1 + passed / LEVEL_STEP);
+        if (nextLevel > level) {
+            level = nextLevel;
+            levelBannerTimer = 2.2f;
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
     }
 
     private boolean hitsShip(Obstacle obstacle) {
@@ -265,6 +293,7 @@ public class GameView extends View {
 
     private void gameOver() {
         state = STATE_OVER;
+        levelBannerTimer = 0f;
         newBest = score > best;
         if (newBest) {
             best = score;
@@ -276,6 +305,9 @@ public class GameView extends View {
 
     private void startGame() {
         score = 0;
+        level = 1;
+        passed = 0;
+        levelBannerTimer = 0f;
         newBest = false;
         obstacles.clear();
         spawnTimer = 0.55f;
@@ -337,6 +369,7 @@ public class GameView extends View {
         }
         drawShip(canvas);
         drawHud(canvas);
+        drawLevelBanner(canvas);
         if (state == STATE_READY) {
             drawReady(canvas);
         } else if (state == STATE_OVER) {
@@ -472,6 +505,17 @@ public class GameView extends View {
         textPaint.setLetterSpacing(0.08f);
         textPaint.setTextSize(dp(12));
         textPaint.setColor(0xCCDDEBFF);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("LEVEL", w / 2f, dp(34), textPaint);
+
+        textPaint.setLetterSpacing(0f);
+        textPaint.setTextSize(dp(22));
+        textPaint.setColor(0xFF22D3EE);
+        canvas.drawText(level + "/" + MAX_LEVEL, w / 2f, dp(64), textPaint);
+
+        textPaint.setLetterSpacing(0.08f);
+        textPaint.setTextSize(dp(12));
+        textPaint.setColor(0xCCDDEBFF);
         textPaint.setTextAlign(Paint.Align.RIGHT);
         canvas.drawText("BEST", w - dp(20), dp(34), textPaint);
 
@@ -480,6 +524,46 @@ public class GameView extends View {
         textPaint.setColor(0xFFFFD166);
         canvas.drawText(String.valueOf(best), w - dp(20), dp(62), textPaint);
         textPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private void drawLevelBanner(Canvas canvas) {
+        if (levelBannerTimer <= 0f) {
+            return;
+        }
+        float alpha = Math.min(1f, levelBannerTimer / 0.6f);
+        int textAlpha = (int) (255f * alpha);
+        String title = level >= MAX_LEVEL ? "MAX LEVEL!" : "LEVEL UP!";
+        String subtitle = "LEVEL " + level + " / " + MAX_LEVEL;
+        float cx = w / 2f;
+        float cy = h * 0.26f;
+
+        textPaint.setLetterSpacing(0.04f);
+        textPaint.setTextSize(dp(28));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        float titleWidth = textPaint.measureText(title);
+        float pillW = Math.max(titleWidth, dp(150)) + dp(40);
+        float pillH = dp(78);
+        RectF pill = new RectF(cx - pillW / 2f, cy - pillH / 2f,
+                cx + pillW / 2f, cy + pillH / 2f);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.argb((int) (230f * alpha), 10, 19, 36));
+        canvas.drawRoundRect(pill, dp(18), dp(18), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.5f));
+        paint.setColor(Color.argb((int) (102f * alpha), 34, 211, 238));
+        canvas.drawRoundRect(pill, dp(18), dp(18), paint);
+
+        textPaint.setColor(Color.argb(textAlpha, 34, 211, 238));
+        canvas.drawText(title, cx, cy - dp(2), textPaint);
+
+        textPaint.setTextSize(dp(15));
+        textPaint.setLetterSpacing(0.06f);
+        textPaint.setColor(Color.argb(textAlpha, 255, 255, 255));
+        canvas.drawText(subtitle, cx, cy + dp(28), textPaint);
+
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setLetterSpacing(0f);
     }
 
     private void drawReady(Canvas canvas) {
@@ -531,26 +615,31 @@ public class GameView extends View {
         textPaint.setLetterSpacing(0.03f);
         textPaint.setColor(0xFFF87171);
         textPaint.setTextSize(Math.min(panelW * 0.11f, dp(32)));
-        drawCentered(canvas, "GAME OVER", w / 2f, panelRect.top + panelH * 0.17f);
+        drawCentered(canvas, "GAME OVER", w / 2f, panelRect.top + panelH * 0.15f);
+
+        textPaint.setLetterSpacing(0.08f);
+        textPaint.setColor(0xFF22D3EE);
+        textPaint.setTextSize(dp(14));
+        drawCentered(canvas, "LEVEL " + level + " / " + MAX_LEVEL, w / 2f, panelRect.top + panelH * 0.25f);
 
         textPaint.setLetterSpacing(0.08f);
         textPaint.setColor(0xFFB9C7DA);
         textPaint.setTextSize(dp(12));
-        drawCentered(canvas, "SCORE", w / 2f, panelRect.top + panelH * 0.31f);
+        drawCentered(canvas, "SCORE", w / 2f, panelRect.top + panelH * 0.36f);
 
         textPaint.setLetterSpacing(0f);
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(dp(46));
-        drawCentered(canvas, String.valueOf(score), w / 2f, panelRect.top + panelH * 0.46f);
+        drawCentered(canvas, String.valueOf(score), w / 2f, panelRect.top + panelH * 0.49f);
 
         textPaint.setColor(0xFFFFD166);
         textPaint.setTextSize(dp(15));
-        drawCentered(canvas, "BEST  " + best, w / 2f, panelRect.top + panelH * 0.58f);
+        drawCentered(canvas, "BEST  " + best, w / 2f, panelRect.top + panelH * 0.61f);
 
         if (newBest) {
             textPaint.setColor(0xFF34D399);
             textPaint.setTextSize(dp(14));
-            drawCentered(canvas, "NEW BEST!", w / 2f, panelRect.top + panelH * 0.67f);
+            drawCentered(canvas, "NEW BEST!", w / 2f, panelRect.top + panelH * 0.69f);
         }
 
         restartRect.set(
