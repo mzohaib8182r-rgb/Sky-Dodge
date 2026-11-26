@@ -153,7 +153,7 @@ public class GameView extends View {
         w = newW;
         h = newH;
         density = getResources().getDisplayMetrics().density;
-        shipW = Math.min(w * 0.18f, dp(84));
+        shipW = Math.max(dp(28), Math.min(w * 0.09f, dp(42)));
         shipH = shipW * 1.32f;
         shipY = h - shipH - dp(52);
         if (shipX == 0f) {
