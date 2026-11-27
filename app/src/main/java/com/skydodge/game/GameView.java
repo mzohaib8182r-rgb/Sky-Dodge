@@ -27,9 +27,18 @@ public class GameView extends View {
     private static final int STATE_READY = 0;
     private static final int STATE_RUNNING = 1;
     private static final int STATE_OVER = 2;
+    private static final int STATE_SHOP = 3;
 
-    private static final int MAX_LEVEL = 100;
-    private static final int LEVEL_STEP = 5;
+    private static final int SHIP_COUNT = 5;
+    private static final String[] SHIP_NAMES = {"SCOUT", "FALCON", "NOVA", "PHANTOM", "TITAN"};
+    private static final int[] SHIP_PRICES = {0, 15, 35, 60, 100};
+    private static final int[] SHIP_BODY_COLORS = {
+            0xFFE2E8F0, 0xFFFBBF24, 0xFF34D399, 0xFFA78BFA, 0xFFF87171};
+    private static final int[] SHIP_ACCENT_COLORS = {
+            0xFF38BDF8, 0xFFF97316, 0xFF059669, 0xFF6366F1, 0xFFDC2626};
+
+    private static final int COIN_SCORE_STEP = 3;
+    private static final float DIFFICULTY_MAX_SCORE = 250f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -38,9 +47,15 @@ public class GameView extends View {
     private final RectF shipRect = new RectF();
     private final RectF restartRect = new RectF();
     private final RectF panelRect = new RectF();
+    private final RectF startRect = new RectF();
+    private final RectF readyShopRect = new RectF();
+    private final RectF overShopRect = new RectF();
+    private final RectF backRect = new RectF();
+    private final RectF[] cardRects = new RectF[SHIP_COUNT];
     private final Random random = new Random();
     private final SharedPreferences prefs;
     private final List<Obstacle> obstacles = new ArrayList<>();
+    private final boolean[] unlocked = new boolean[SHIP_COUNT];
 
     private float density;
     private float w;
@@ -57,11 +72,15 @@ public class GameView extends View {
     private int state = STATE_READY;
     private int score;
     private int best;
-    private int level = 1;
-    private int passed;
+    private int coins;
+    private int runCoins;
+    private int coinAccum;
+    private int selectedShip;
+    private int shopReturnState = STATE_READY;
     private boolean newBest;
     private float spawnTimer;
-    private float levelBannerTimer;
+    private String shopMessage = "";
+    private float shopMessageTimer;
 
     private float[] starX = new float[0];
     private float[] starY = new float[0];
@@ -69,7 +88,6 @@ public class GameView extends View {
     private float[] starSpeed = new float[0];
 
     private Shader skyShader;
-    private Shader shipShader;
 
     private boolean loopRunning;
     private long lastFrame;
@@ -104,6 +122,21 @@ public class GameView extends View {
         density = context.getResources().getDisplayMetrics().density;
         prefs = context.getSharedPreferences("sky_dodge", Context.MODE_PRIVATE);
         best = prefs.getInt("best_score", 0);
+        coins = prefs.getInt("coins", 0);
+        selectedShip = prefs.getInt("selected_ship", 0);
+        if (selectedShip < 0 || selectedShip >= SHIP_COUNT) {
+            selectedShip = 0;
+        }
+        unlocked[0] = true;
+        for (int i = 1; i < SHIP_COUNT; i++) {
+            unlocked[i] = prefs.getBoolean("ship_unlocked_" + i, false);
+        }
+        if (!unlocked[selectedShip]) {
+            selectedShip = 0;
+        }
+        for (int i = 0; i < SHIP_COUNT; i++) {
+            cardRects[i] = new RectF();
+        }
         textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         setFocusable(true);
         setContentDescription("Sky Dodge. Drag left or right to steer the ship and avoid falling rocks.");
@@ -171,8 +204,6 @@ public class GameView extends View {
         skyShader = new LinearGradient(0, 0, 0, h,
                 new int[]{0xFF050B1A, 0xFF0B1B38, 0xFF13456B},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-        shipShader = new LinearGradient(0, -shipH / 2f, 0, shipH / 2f,
-                0xFFF8FAFC, 0xFF94A3B8, Shader.TileMode.CLAMP);
         initStars();
     }
 
@@ -199,6 +230,9 @@ public class GameView extends View {
     private void updateIdle(float dt) {
         flamePhase += dt * 9f;
         updateStars(dt);
+        if (shopMessageTimer > 0f) {
+            shopMessageTimer = Math.max(0f, shopMessageTimer - dt);
+        }
     }
 
     private void updateStars(float dt) {
@@ -214,9 +248,6 @@ public class GameView extends View {
     private void update(float dt) {
         flamePhase += dt * 14f;
         updateStars(dt);
-        if (levelBannerTimer > 0f) {
-            levelBannerTimer = Math.max(0f, levelBannerTimer - dt);
-        }
 
         prevShipX = shipX;
         float follow = Math.min(1f, dt * 14f);
@@ -254,26 +285,26 @@ public class GameView extends View {
         }
         float x = radius + random.nextFloat() * Math.max(1f, w - radius * 2f);
         float y = -radius - dp(10);
-        float speed = h * (0.42f + 0.48f * levelProgress());
+        float speed = h * (0.42f + 0.48f * difficultyProgress());
         obstacles.add(new Obstacle(x, y, radius, speed, random));
     }
 
-    private float levelProgress() {
-        return (level - 1) / (float) (MAX_LEVEL - 1);
+    private float difficultyProgress() {
+        return Math.min(1f, score / DIFFICULTY_MAX_SCORE);
     }
 
     private float spawnInterval() {
-        return Math.max(0.35f, 0.95f - 0.60f * levelProgress());
+        return Math.max(0.35f, 0.95f - 0.60f * difficultyProgress());
     }
 
     private void onObstaclePassed() {
         score++;
-        passed++;
-        int nextLevel = Math.min(MAX_LEVEL, 1 + passed / LEVEL_STEP);
-        if (nextLevel > level) {
-            level = nextLevel;
-            levelBannerTimer = 2.2f;
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        coinAccum++;
+        if (coinAccum >= COIN_SCORE_STEP) {
+            coinAccum -= COIN_SCORE_STEP;
+            coins++;
+            runCoins++;
+            prefs.edit().putInt("coins", coins).apply();
         }
     }
 
@@ -293,21 +324,20 @@ public class GameView extends View {
 
     private void gameOver() {
         state = STATE_OVER;
-        levelBannerTimer = 0f;
         newBest = score > best;
         if (newBest) {
             best = score;
             prefs.edit().putInt("best_score", best).apply();
         }
+        prefs.edit().putInt("coins", coins).apply();
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
     }
 
     private void startGame() {
         score = 0;
-        level = 1;
-        passed = 0;
-        levelBannerTimer = 0f;
+        runCoins = 0;
+        coinAccum = 0;
         newBest = false;
         obstacles.clear();
         spawnTimer = 0.55f;
@@ -321,6 +351,53 @@ public class GameView extends View {
         invalidate();
     }
 
+    private void openShop(int returnState) {
+        shopReturnState = returnState;
+        shopMessage = "";
+        shopMessageTimer = 0f;
+        state = STATE_SHOP;
+        invalidate();
+    }
+
+    private void onShipCardTapped(int index) {
+        if (index < 0 || index >= SHIP_COUNT) {
+            return;
+        }
+        if (index == selectedShip) {
+            shopMessage = SHIP_NAMES[index] + " IS EQUIPPED";
+            shopMessageTimer = 1.4f;
+            invalidate();
+            return;
+        }
+        if (unlocked[index]) {
+            selectedShip = index;
+            prefs.edit().putInt("selected_ship", selectedShip).apply();
+            shopMessage = SHIP_NAMES[index] + " EQUIPPED";
+            shopMessageTimer = 1.6f;
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            invalidate();
+            return;
+        }
+        int price = SHIP_PRICES[index];
+        if (coins >= price) {
+            coins -= price;
+            unlocked[index] = true;
+            selectedShip = index;
+            prefs.edit()
+                    .putInt("coins", coins)
+                    .putBoolean("ship_unlocked_" + index, true)
+                    .putInt("selected_ship", selectedShip)
+                    .apply();
+            shopMessage = SHIP_NAMES[index] + " UNLOCKED!";
+            shopMessageTimer = 2f;
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        } else {
+            shopMessage = "NEED " + (price - coins) + " MORE COINS";
+            shopMessageTimer = 1.6f;
+        }
+        invalidate();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         float x = event.getX();
@@ -328,13 +405,35 @@ public class GameView extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (state == STATE_READY) {
-                    startGame();
-                    targetX = clampX(x);
+                    if (readyShopRect.contains(x, y)) {
+                        openShop(STATE_READY);
+                    } else {
+                        startGame();
+                        targetX = clampX(x);
+                    }
                     return true;
                 }
                 if (state == STATE_OVER) {
-                    if (restartRect.contains(x, y)) {
+                    if (overShopRect.contains(x, y)) {
+                        openShop(STATE_OVER);
+                    } else if (restartRect.contains(x, y)) {
                         startGame();
+                    }
+                    return true;
+                }
+                if (state == STATE_SHOP) {
+                    if (backRect.contains(x, y)) {
+                        state = shopReturnState;
+                        shopMessage = "";
+                        shopMessageTimer = 0f;
+                        invalidate();
+                        return true;
+                    }
+                    for (int i = 0; i < SHIP_COUNT; i++) {
+                        if (cardRects[i].contains(x, y)) {
+                            onShipCardTapped(i);
+                            return true;
+                        }
                     }
                     return true;
                 }
@@ -364,16 +463,19 @@ public class GameView extends View {
         }
         drawSky(canvas);
         drawStars(canvas);
-        for (Obstacle obstacle : obstacles) {
-            drawObstacle(canvas, obstacle);
+        if (state != STATE_SHOP) {
+            for (Obstacle obstacle : obstacles) {
+                drawObstacle(canvas, obstacle);
+            }
+            drawShip(canvas);
+            drawHud(canvas);
         }
-        drawShip(canvas);
-        drawHud(canvas);
-        drawLevelBanner(canvas);
         if (state == STATE_READY) {
             drawReady(canvas);
         } else if (state == STATE_OVER) {
             drawGameOver(canvas);
+        } else if (state == STATE_SHOP) {
+            drawShop(canvas);
         }
     }
 
@@ -438,43 +540,100 @@ public class GameView extends View {
         float halfW = shipW / 2f;
         float halfH = shipH / 2f;
         float tilt = Math.max(-18f, Math.min(18f, shipVX * 0.018f));
+        drawShipBody(canvas, shipX, shipY + halfH, halfW, halfH, selectedShip, tilt, true);
+    }
+
+    private void drawShipBody(Canvas canvas, float cx, float cy, float halfW, float halfH,
+                              int index, float tilt, boolean withFlame) {
+        if (index < 0 || index >= SHIP_COUNT) {
+            index = 0;
+        }
+        int bodyColor = SHIP_BODY_COLORS[index];
+        int accentColor = SHIP_ACCENT_COLORS[index];
 
         canvas.save();
-        canvas.translate(shipX, shipY + halfH);
+        canvas.translate(cx, cy);
         canvas.rotate(tilt);
 
-        float flicker = 0.75f + 0.25f * (float) Math.sin(flamePhase);
-        float flameLen = shipH * 0.30f * flicker;
+        if (withFlame) {
+            float flicker = 0.75f + 0.25f * (float) Math.sin(flamePhase);
+            float flameLen = halfH * 0.60f * flicker;
+
+            path.reset();
+            path.moveTo(-halfW * 0.28f, halfH * 0.70f);
+            path.lineTo(0f, halfH * 0.70f + flameLen);
+            path.lineTo(halfW * 0.28f, halfH * 0.70f);
+            path.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFF97316);
+            canvas.drawPath(path, paint);
+
+            path.reset();
+            path.moveTo(-halfW * 0.14f, halfH * 0.70f);
+            path.lineTo(0f, halfH * 0.70f + flameLen * 0.55f);
+            path.lineTo(halfW * 0.14f, halfH * 0.70f);
+            path.close();
+            paint.setColor(0xFFFDE68A);
+            canvas.drawPath(path, paint);
+        }
 
         path.reset();
-        path.moveTo(-halfW * 0.28f, halfH * 0.72f);
-        path.lineTo(0f, halfH * 0.72f + flameLen);
-        path.lineTo(halfW * 0.28f, halfH * 0.72f);
+        switch (index) {
+            case 1:
+                path.moveTo(0f, -halfH);
+                path.lineTo(halfW * 0.30f, -halfH * 0.10f);
+                path.lineTo(halfW, halfH * 0.34f);
+                path.lineTo(halfW * 0.52f, halfH * 0.46f);
+                path.lineTo(halfW * 0.34f, halfH * 0.88f);
+                path.lineTo(0f, halfH * 0.66f);
+                path.lineTo(-halfW * 0.34f, halfH * 0.88f);
+                path.lineTo(-halfW * 0.52f, halfH * 0.46f);
+                path.lineTo(-halfW, halfH * 0.34f);
+                path.lineTo(-halfW * 0.30f, -halfH * 0.10f);
+                break;
+            case 2:
+                path.moveTo(0f, -halfH);
+                path.lineTo(halfW * 0.72f, halfH * 0.20f);
+                path.lineTo(halfW * 0.56f, halfH * 0.86f);
+                path.lineTo(0f, halfH * 0.58f);
+                path.lineTo(-halfW * 0.56f, halfH * 0.86f);
+                path.lineTo(-halfW * 0.72f, halfH * 0.20f);
+                break;
+            case 3:
+                path.moveTo(0f, -halfH);
+                path.lineTo(halfW * 0.26f, halfH * 0.02f);
+                path.lineTo(halfW, halfH * 0.62f);
+                path.lineTo(halfW * 0.30f, halfH * 0.48f);
+                path.lineTo(0f, halfH * 0.92f);
+                path.lineTo(-halfW * 0.30f, halfH * 0.48f);
+                path.lineTo(-halfW, halfH * 0.62f);
+                path.lineTo(-halfW * 0.26f, halfH * 0.02f);
+                break;
+            case 4:
+                path.moveTo(0f, -halfH * 0.92f);
+                path.lineTo(halfW * 0.44f, -halfH * 0.52f);
+                path.lineTo(halfW, halfH * 0.06f);
+                path.lineTo(halfW * 0.74f, halfH * 0.62f);
+                path.lineTo(halfW * 0.28f, halfH * 0.86f);
+                path.lineTo(-halfW * 0.28f, halfH * 0.86f);
+                path.lineTo(-halfW * 0.74f, halfH * 0.62f);
+                path.lineTo(-halfW, halfH * 0.06f);
+                path.lineTo(-halfW * 0.44f, -halfH * 0.52f);
+                break;
+            default:
+                path.moveTo(0f, -halfH);
+                path.lineTo(halfW * 0.92f, halfH * 0.52f);
+                path.lineTo(halfW * 0.40f, halfH * 0.86f);
+                path.lineTo(0f, halfH * 0.66f);
+                path.lineTo(-halfW * 0.40f, halfH * 0.86f);
+                path.lineTo(-halfW * 0.92f, halfH * 0.52f);
+                break;
+        }
         path.close();
+
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFFF97316);
+        paint.setColor(bodyColor);
         canvas.drawPath(path, paint);
-
-        path.reset();
-        path.moveTo(-halfW * 0.15f, halfH * 0.72f);
-        path.lineTo(0f, halfH * 0.72f + flameLen * 0.58f);
-        path.lineTo(halfW * 0.15f, halfH * 0.72f);
-        path.close();
-        paint.setColor(0xFFFDE68A);
-        canvas.drawPath(path, paint);
-
-        path.reset();
-        path.moveTo(0f, -halfH);
-        path.lineTo(halfW * 0.92f, halfH * 0.52f);
-        path.lineTo(halfW * 0.40f, halfH * 0.86f);
-        path.lineTo(0f, halfH * 0.66f);
-        path.lineTo(-halfW * 0.40f, halfH * 0.86f);
-        path.lineTo(-halfW * 0.92f, halfH * 0.52f);
-        path.close();
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(shipShader);
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp(1.6f));
@@ -482,10 +641,15 @@ public class GameView extends View {
         canvas.drawPath(path, paint);
 
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFF0EA5E9);
-        canvas.drawCircle(0f, -halfH * 0.20f, halfW * 0.26f, paint);
+        paint.setColor(accentColor);
+        canvas.drawCircle(0f, -halfH * 0.18f, halfW * (index == 4 ? 0.30f : 0.24f), paint);
         paint.setColor(0xFFE0F2FE);
-        canvas.drawCircle(-halfW * 0.06f, -halfH * 0.25f, halfW * 0.09f, paint);
+        canvas.drawCircle(-halfW * 0.06f, -halfH * 0.23f, halfW * 0.08f, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2f));
+        paint.setColor(accentColor);
+        canvas.drawLine(-halfW * 0.30f, halfH * 0.30f, halfW * 0.30f, halfH * 0.30f, paint);
 
         canvas.restore();
     }
@@ -506,12 +670,12 @@ public class GameView extends View {
         textPaint.setTextSize(dp(12));
         textPaint.setColor(0xCCDDEBFF);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("LEVEL", w / 2f, dp(34), textPaint);
+        canvas.drawText("COINS", w / 2f, dp(34), textPaint);
 
         textPaint.setLetterSpacing(0f);
-        textPaint.setTextSize(dp(22));
-        textPaint.setColor(0xFF22D3EE);
-        canvas.drawText(level + "/" + MAX_LEVEL, w / 2f, dp(64), textPaint);
+        textPaint.setTextSize(dp(24));
+        textPaint.setColor(0xFFFFD166);
+        canvas.drawText(String.valueOf(coins), w / 2f, dp(62), textPaint);
 
         textPaint.setLetterSpacing(0.08f);
         textPaint.setTextSize(dp(12));
@@ -526,78 +690,40 @@ public class GameView extends View {
         textPaint.setTextAlign(Paint.Align.LEFT);
     }
 
-    private void drawLevelBanner(Canvas canvas) {
-        if (levelBannerTimer <= 0f) {
-            return;
-        }
-        float alpha = Math.min(1f, levelBannerTimer / 0.6f);
-        int textAlpha = (int) (255f * alpha);
-        String title = level >= MAX_LEVEL ? "MAX LEVEL!" : "LEVEL UP!";
-        String subtitle = "LEVEL " + level + " / " + MAX_LEVEL;
-        float cx = w / 2f;
-        float cy = h * 0.26f;
-
-        textPaint.setLetterSpacing(0.04f);
-        textPaint.setTextSize(dp(28));
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        float titleWidth = textPaint.measureText(title);
-        float pillW = Math.max(titleWidth, dp(150)) + dp(40);
-        float pillH = dp(78);
-        RectF pill = new RectF(cx - pillW / 2f, cy - pillH / 2f,
-                cx + pillW / 2f, cy + pillH / 2f);
-
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.argb((int) (230f * alpha), 10, 19, 36));
-        canvas.drawRoundRect(pill, dp(18), dp(18), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(1.5f));
-        paint.setColor(Color.argb((int) (102f * alpha), 34, 211, 238));
-        canvas.drawRoundRect(pill, dp(18), dp(18), paint);
-
-        textPaint.setColor(Color.argb(textAlpha, 34, 211, 238));
-        canvas.drawText(title, cx, cy - dp(2), textPaint);
-
-        textPaint.setTextSize(dp(15));
-        textPaint.setLetterSpacing(0.06f);
-        textPaint.setColor(Color.argb(textAlpha, 255, 255, 255));
-        canvas.drawText(subtitle, cx, cy + dp(28), textPaint);
-
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setLetterSpacing(0f);
-    }
-
     private void drawReady(Canvas canvas) {
-        float panelW = Math.min(w * 0.86f, dp(380));
-        float panelH = Math.min(dp(300), h * 0.46f);
-        float cy = h * 0.42f;
+        float panelW = Math.min(w * 0.88f, dp(380));
+        float panelH = Math.min(dp(330), h * 0.52f);
+        float cy = h * 0.44f;
         panelRect.set(w / 2f - panelW / 2f, cy - panelH / 2f,
                 w / 2f + panelW / 2f, cy + panelH / 2f);
         drawPanel(canvas, panelRect, 0xE60A1324, 0x5522D3EE);
 
         textPaint.setLetterSpacing(0.02f);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(Math.min(panelW * 0.13f, dp(40)));
-        drawCentered(canvas, "SKY DODGE", w / 2f, panelRect.top + panelH * 0.28f);
+        textPaint.setTextSize(Math.min(panelW * 0.12f, dp(38)));
+        drawCentered(canvas, "SKY DODGE", w / 2f, panelRect.top + panelH * 0.22f);
 
         textPaint.setLetterSpacing(0f);
         textPaint.setColor(0xFFBFE3F5);
-        textPaint.setTextSize(dp(15));
-        drawCentered(canvas, "Dodge the falling rocks", w / 2f, panelRect.top + panelH * 0.40f);
+        textPaint.setTextSize(dp(14));
+        drawCentered(canvas, "Dodge the falling rocks", w / 2f, panelRect.top + panelH * 0.34f);
 
         textPaint.setColor(0xFF93A9C4);
-        textPaint.setTextSize(dp(13));
-        drawCentered(canvas, "Drag anywhere to steer", w / 2f, panelRect.top + panelH * 0.50f);
+        textPaint.setTextSize(dp(12));
+        drawCentered(canvas, "Drag anywhere to steer", w / 2f, panelRect.top + panelH * 0.43f);
 
         textPaint.setColor(0xFFFFD166);
-        textPaint.setTextSize(dp(14));
-        drawCentered(canvas, "BEST  " + best, w / 2f, panelRect.top + panelH * 0.62f);
+        textPaint.setTextSize(dp(13));
+        drawCentered(canvas, "BEST  " + best + "     COINS  " + coins,
+                w / 2f, panelRect.top + panelH * 0.55f);
 
-        RectF button = new RectF(
-                w / 2f - panelW * 0.32f,
-                panelRect.bottom - dp(74),
-                w / 2f + panelW * 0.32f,
-                panelRect.bottom - dp(22));
-        drawButton(canvas, button, "TAP TO START", 0xFF22D3EE, 0xFF06202A, dp(16));
+        float btnTop = panelRect.bottom - dp(70);
+        float btnBottom = panelRect.bottom - dp(20);
+        float mid = w / 2f;
+        startRect.set(mid - panelW * 0.40f, btnTop, mid - dp(6), btnBottom);
+        readyShopRect.set(mid + dp(6), btnTop, mid + panelW * 0.40f, btnBottom);
+        drawButton(canvas, startRect, "START", 0xFF22D3EE, 0xFF06202A, dp(15));
+        drawButton(canvas, readyShopRect, "SHOP", 0x22FFFFFF, 0xFFFFFFFF, dp(15));
     }
 
     private void drawGameOver(Canvas canvas) {
@@ -606,7 +732,7 @@ public class GameView extends View {
         canvas.drawRect(0, 0, w, h, paint);
 
         float panelW = Math.min(w * 0.86f, dp(380));
-        float panelH = Math.min(dp(340), h * 0.50f);
+        float panelH = Math.min(dp(360), h * 0.56f);
         float cy = h * 0.45f;
         panelRect.set(w / 2f - panelW / 2f, cy - panelH / 2f,
                 w / 2f + panelW / 2f, cy + panelH / 2f);
@@ -615,39 +741,169 @@ public class GameView extends View {
         textPaint.setLetterSpacing(0.03f);
         textPaint.setColor(0xFFF87171);
         textPaint.setTextSize(Math.min(panelW * 0.11f, dp(32)));
-        drawCentered(canvas, "GAME OVER", w / 2f, panelRect.top + panelH * 0.15f);
-
-        textPaint.setLetterSpacing(0.08f);
-        textPaint.setColor(0xFF22D3EE);
-        textPaint.setTextSize(dp(14));
-        drawCentered(canvas, "LEVEL " + level + " / " + MAX_LEVEL, w / 2f, panelRect.top + panelH * 0.25f);
+        drawCentered(canvas, "GAME OVER", w / 2f, panelRect.top + panelH * 0.14f);
 
         textPaint.setLetterSpacing(0.08f);
         textPaint.setColor(0xFFB9C7DA);
         textPaint.setTextSize(dp(12));
-        drawCentered(canvas, "SCORE", w / 2f, panelRect.top + panelH * 0.36f);
+        drawCentered(canvas, "SCORE", w / 2f, panelRect.top + panelH * 0.25f);
 
         textPaint.setLetterSpacing(0f);
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(dp(46));
-        drawCentered(canvas, String.valueOf(score), w / 2f, panelRect.top + panelH * 0.49f);
+        drawCentered(canvas, String.valueOf(score), w / 2f, panelRect.top + panelH * 0.38f);
 
+        textPaint.setLetterSpacing(0.04f);
         textPaint.setColor(0xFFFFD166);
-        textPaint.setTextSize(dp(15));
-        drawCentered(canvas, "BEST  " + best, w / 2f, panelRect.top + panelH * 0.61f);
+        textPaint.setTextSize(dp(14));
+        drawCentered(canvas, "COINS  +" + runCoins, w / 2f, panelRect.top + panelH * 0.48f);
+
+        textPaint.setLetterSpacing(0.08f);
+        textPaint.setColor(0xFFFFD166);
+        textPaint.setTextSize(dp(14));
+        drawCentered(canvas, "BEST  " + best, w / 2f, panelRect.top + panelH * 0.56f);
 
         if (newBest) {
             textPaint.setColor(0xFF34D399);
             textPaint.setTextSize(dp(14));
-            drawCentered(canvas, "NEW BEST!", w / 2f, panelRect.top + panelH * 0.69f);
+            drawCentered(canvas, "NEW BEST!", w / 2f, panelRect.top + panelH * 0.64f);
         }
 
-        restartRect.set(
-                w / 2f - panelW * 0.34f,
-                panelRect.bottom - dp(76),
-                w / 2f + panelW * 0.34f,
-                panelRect.bottom - dp(22));
-        drawButton(canvas, restartRect, "RESTART", 0xFF22D3EE, 0xFF06202A, dp(16));
+        float btnTop = panelRect.bottom - dp(70);
+        float btnBottom = panelRect.bottom - dp(20);
+        float mid = w / 2f;
+        restartRect.set(mid - panelW * 0.40f, btnTop, mid - dp(6), btnBottom);
+        overShopRect.set(mid + dp(6), btnTop, mid + panelW * 0.40f, btnBottom);
+        drawButton(canvas, restartRect, "RESTART", 0xFF22D3EE, 0xFF06202A, dp(15));
+        drawButton(canvas, overShopRect, "SHOP", 0x22FFFFFF, 0xFFFFFFFF, dp(15));
+    }
+
+    private void drawShop(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xD9050B18);
+        canvas.drawRect(0, 0, w, h, paint);
+
+        float panelW = Math.min(w * 0.92f, dp(400));
+        float panelH = Math.min(h * 0.90f, dp(620));
+        panelRect.set(w / 2f - panelW / 2f, h / 2f - panelH / 2f,
+                w / 2f + panelW / 2f, h / 2f + panelH / 2f);
+        drawPanel(canvas, panelRect, 0xF20A1324, 0x6622D3EE);
+
+        textPaint.setLetterSpacing(0.04f);
+        textPaint.setTextSize(dp(24));
+        textPaint.setColor(0xFFFFFFFF);
+        drawCentered(canvas, "SHIP SHOP", w / 2f, panelRect.top + dp(38));
+
+        textPaint.setLetterSpacing(0.06f);
+        textPaint.setTextSize(dp(13));
+        textPaint.setColor(0xFFFFD166);
+        drawCentered(canvas, "COINS  " + coins, w / 2f, panelRect.top + dp(60));
+        textPaint.setLetterSpacing(0f);
+
+        float cardsTop = panelRect.top + dp(76);
+        float cardsBottom = panelRect.bottom - dp(72);
+        float gap = dp(8);
+        float cardH = (cardsBottom - cardsTop - gap * (SHIP_COUNT - 1)) / SHIP_COUNT;
+        float inset = dp(14);
+        for (int i = 0; i < SHIP_COUNT; i++) {
+            RectF card = cardRects[i];
+            card.set(panelRect.left + inset, cardsTop + i * (cardH + gap),
+                    panelRect.right - inset, cardsTop + i * (cardH + gap) + cardH);
+            drawShipCard(canvas, card, i);
+        }
+
+        backRect.set(panelRect.left + inset, panelRect.bottom - dp(58),
+                panelRect.right - inset, panelRect.bottom - dp(12));
+        drawButton(canvas, backRect, "BACK", 0x22FFFFFF, 0xFFFFFFFF, dp(15));
+
+        if (shopMessageTimer > 0f && shopMessage.length() > 0) {
+            float alpha = Math.min(1f, shopMessageTimer / 0.4f);
+            int textAlpha = (int) (255f * alpha);
+            textPaint.setLetterSpacing(0.03f);
+            textPaint.setTextSize(dp(14));
+            float textW = textPaint.measureText(shopMessage);
+            float pillW = textW + dp(40);
+            float pillH = dp(44);
+            RectF pill = new RectF(w / 2f - pillW / 2f, h / 2f - pillH / 2f,
+                    w / 2f + pillW / 2f, h / 2f + pillH / 2f);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb((int) (235f * alpha), 10, 19, 36));
+            canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1.4f));
+            paint.setColor(Color.argb((int) (140f * alpha), 34, 211, 238));
+            canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, paint);
+            textPaint.setColor(Color.argb(textAlpha, 255, 255, 255));
+            drawCentered(canvas, shopMessage, w / 2f, h / 2f + dp(5));
+            textPaint.setLetterSpacing(0f);
+        }
+    }
+
+    private void drawShipCard(Canvas canvas, RectF card, int index) {
+        boolean owned = unlocked[index];
+        boolean active = index == selectedShip;
+        int price = SHIP_PRICES[index];
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(active ? 0x3322D3EE : 0x14FFFFFF);
+        canvas.drawRoundRect(card, dp(16), dp(16), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.4f));
+        paint.setColor(active ? 0xCC22D3EE : 0x22FFFFFF);
+        canvas.drawRoundRect(card, dp(16), dp(16), paint);
+
+        drawShipBody(canvas, card.left + dp(46), card.centerY(), dp(19), dp(25),
+                index, 0f, false);
+
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setLetterSpacing(0.02f);
+        textPaint.setTextSize(dp(16));
+        textPaint.setColor(owned ? 0xFFFFFFFF : 0xFFA9B8CC);
+        canvas.drawText(SHIP_NAMES[index], card.left + dp(84), card.centerY() - dp(2), textPaint);
+
+        textPaint.setLetterSpacing(0.04f);
+        textPaint.setTextSize(dp(11));
+        String sub;
+        int subColor;
+        if (active) {
+            sub = "SELECTED";
+            subColor = 0xFF34D399;
+        } else if (owned) {
+            sub = "OWNED";
+            subColor = 0xFF93A9C4;
+        } else {
+            sub = price + " COINS";
+            subColor = coins >= price ? 0xFFFFD166 : 0xFF8FA3BA;
+        }
+        textPaint.setColor(subColor);
+        canvas.drawText(sub, card.left + dp(84), card.centerY() + dp(16), textPaint);
+        textPaint.setLetterSpacing(0f);
+
+        float pillW = dp(88);
+        float pillH = dp(30);
+        RectF pill = new RectF(card.right - dp(10) - pillW, card.centerY() - pillH / 2f,
+                card.right - dp(10), card.centerY() + pillH / 2f);
+        String label;
+        int pillFill;
+        int pillText;
+        if (active) {
+            label = "USED";
+            pillFill = 0xFF22D3EE;
+            pillText = 0xFF06202A;
+        } else if (owned) {
+            label = "EQUIP";
+            pillFill = 0x33FFFFFF;
+            pillText = 0xFFFFFFFF;
+        } else if (coins >= price) {
+            label = "BUY";
+            pillFill = 0xFFFFD166;
+            pillText = 0xFF241A00;
+        } else {
+            label = "LOCKED";
+            pillFill = 0x1FFFFFFF;
+            pillText = 0xFF8FA3BA;
+        }
+        drawButton(canvas, pill, label, pillFill, pillText, dp(11));
     }
 
     private void drawPanel(Canvas canvas, RectF rect, int fill, int stroke) {
