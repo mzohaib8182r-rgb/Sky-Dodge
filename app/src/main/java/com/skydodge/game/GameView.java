@@ -48,6 +48,19 @@ public class GameView extends View {
             "ALL BONUSES + SHIELD"};
 
     private static final float DIFFICULTY_MAX_SCORE = 250f;
+    private static final int REWARD_COINS = 25;
+
+    public interface AdHost {
+        void onRoundFinished();
+
+        void maybeShowInterstitial(Runnable onContinue);
+
+        boolean isRewardedReady();
+
+        void ensureRewardedLoaded();
+
+        void showRewarded(Runnable onReward);
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -60,9 +73,11 @@ public class GameView extends View {
     private final RectF readyShopRect = new RectF();
     private final RectF overShopRect = new RectF();
     private final RectF backRect = new RectF();
+    private final RectF rewardRect = new RectF();
     private final RectF[] cardRects = new RectF[SHIP_COUNT];
     private final Random random = new Random();
     private final SharedPreferences prefs;
+    private final AdHost adHost;
     private final List<Obstacle> obstacles = new ArrayList<>();
     private final boolean[] unlocked = new boolean[SHIP_COUNT];
 
@@ -129,8 +144,9 @@ public class GameView extends View {
         }
     };
 
-    public GameView(Context context) {
+    public GameView(Context context, AdHost adHost) {
         super(context);
+        this.adHost = adHost;
         density = context.getResources().getDisplayMetrics().density;
         prefs = context.getSharedPreferences("sky_dodge", Context.MODE_PRIVATE);
         best = prefs.getInt("best_score", 0);
@@ -360,6 +376,9 @@ public class GameView extends View {
             prefs.edit().putInt("best_score", best).apply();
         }
         prefs.edit().putInt("coins", coins).apply();
+        if (adHost != null) {
+            adHost.onRoundFinished();
+        }
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
     }
@@ -389,7 +408,41 @@ public class GameView extends View {
         shopMessage = "";
         shopMessageTimer = 0f;
         state = STATE_SHOP;
+        if (adHost != null) {
+            adHost.ensureRewardedLoaded();
+        }
         invalidate();
+    }
+
+    private void continueAfterInterstitial(final Runnable action) {
+        if (adHost != null) {
+            adHost.maybeShowInterstitial(action);
+        } else {
+            action.run();
+        }
+    }
+
+    private void claimRewardedCoins() {
+        if (adHost == null || !adHost.isRewardedReady()) {
+            if (adHost != null) {
+                adHost.ensureRewardedLoaded();
+            }
+            shopMessage = "AD NOT READY - TRY AGAIN";
+            shopMessageTimer = 1.8f;
+            invalidate();
+            return;
+        }
+        adHost.showRewarded(new Runnable() {
+            @Override
+            public void run() {
+                coins += REWARD_COINS;
+                prefs.edit().putInt("coins", coins).apply();
+                shopMessage = "+" + REWARD_COINS + " COINS!";
+                shopMessageTimer = 2.2f;
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                invalidate();
+            }
+        });
     }
 
     private void onShipCardTapped(int index) {
@@ -448,13 +501,27 @@ public class GameView extends View {
                 }
                 if (state == STATE_OVER) {
                     if (overShopRect.contains(x, y)) {
-                        openShop(STATE_OVER);
+                        continueAfterInterstitial(new Runnable() {
+                            @Override
+                            public void run() {
+                                openShop(STATE_OVER);
+                            }
+                        });
                     } else if (restartRect.contains(x, y)) {
-                        startGame();
+                        continueAfterInterstitial(new Runnable() {
+                            @Override
+                            public void run() {
+                                startGame();
+                            }
+                        });
                     }
                     return true;
                 }
                 if (state == STATE_SHOP) {
+                    if (rewardRect.contains(x, y)) {
+                        claimRewardedCoins();
+                        return true;
+                    }
                     if (backRect.contains(x, y)) {
                         state = shopReturnState;
                         shopMessage = "";
@@ -900,8 +967,15 @@ public class GameView extends View {
             drawShipCard(canvas, card, i);
         }
 
-        backRect.set(panelRect.left + inset, panelRect.bottom - dp(58),
-                panelRect.right - inset, panelRect.bottom - dp(12));
+        float bottomTop = panelRect.bottom - dp(58);
+        float bottomBottom = panelRect.bottom - dp(12);
+        float midX = w / 2f;
+        rewardRect.set(panelRect.left + inset, bottomTop, midX - dp(4), bottomBottom);
+        backRect.set(midX + dp(4), bottomTop, panelRect.right - inset, bottomBottom);
+        boolean rewardReady = adHost != null && adHost.isRewardedReady();
+        drawButton(canvas, rewardRect, "WATCH AD +" + REWARD_COINS,
+                rewardReady ? 0xFF34D399 : 0x2234D399,
+                rewardReady ? 0xFF06251B : 0x9934D399, dp(12));
         drawButton(canvas, backRect, "BACK", 0x22FFFFFF, 0xFFFFFFFF, dp(15));
 
         if (shopMessageTimer > 0f && shopMessage.length() > 0) {
