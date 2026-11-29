@@ -20,8 +20,8 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
 public class MainActivity extends Activity implements GameView.AdHost {
 
-    private static final String INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712";
-    private static final String REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917";
+    private static final String INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3274352015262350/1027756497";
+    private static final String REWARDED_AD_UNIT_ID = "ca-app-pub-3274352015262350/APNI_REWARDED_ID_YAHAN_PASTE_KAREN";
     private static final int INTERSTITIAL_EVERY_N_ROUNDS = 2;
 
     private GameView gameView;
