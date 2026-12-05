@@ -191,6 +191,9 @@ public class MainActivity extends Activity implements GameView.AdHost {
         if (gameView != null) {
             gameView.resume();
         }
+        if (inAppUpdater != null) {
+            inAppUpdater.onResume();
+        }
     }
 
     @Override

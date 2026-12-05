@@ -96,6 +96,16 @@ public final class InAppUpdater {
         }, "sky-dodge-update-check").start();
     }
 
+    public void onResume() {
+        if (pendingApkUrl != null && downloadReceiver == null && canInstallPackages()) {
+            final String url = pendingApkUrl;
+            final String versionName = pendingVersionName;
+            pendingApkUrl = null;
+            pendingVersionName = null;
+            enqueueDownload(url, versionName);
+        }
+    }
+
     public void onDestroy() {
         unregisterDownloadReceiver();
         dismissProgressDialog();
