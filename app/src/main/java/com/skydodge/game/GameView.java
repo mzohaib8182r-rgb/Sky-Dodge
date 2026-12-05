@@ -705,16 +705,21 @@ public class GameView extends View {
         path.reset();
         switch (index) {
             case 1:
+                // FALCON (redesigned): swept-wing interceptor silhouette.
                 path.moveTo(0f, -halfH);
-                path.lineTo(halfW * 0.30f, -halfH * 0.10f);
-                path.lineTo(halfW, halfH * 0.34f);
-                path.lineTo(halfW * 0.52f, halfH * 0.46f);
-                path.lineTo(halfW * 0.34f, halfH * 0.88f);
-                path.lineTo(0f, halfH * 0.66f);
-                path.lineTo(-halfW * 0.34f, halfH * 0.88f);
-                path.lineTo(-halfW * 0.52f, halfH * 0.46f);
-                path.lineTo(-halfW, halfH * 0.34f);
-                path.lineTo(-halfW * 0.30f, -halfH * 0.10f);
+                path.lineTo(halfW * 0.20f, -halfH * 0.58f);
+                path.lineTo(halfW * 0.52f, -halfH * 0.14f);
+                path.lineTo(halfW, halfH * 0.10f);
+                path.lineTo(halfW * 0.56f, halfH * 0.30f);
+                path.lineTo(halfW * 0.42f, halfH * 0.72f);
+                path.lineTo(halfW * 0.16f, halfH * 0.94f);
+                path.lineTo(0f, halfH * 0.72f);
+                path.lineTo(-halfW * 0.16f, halfH * 0.94f);
+                path.lineTo(-halfW * 0.42f, halfH * 0.72f);
+                path.lineTo(-halfW * 0.56f, halfH * 0.30f);
+                path.lineTo(-halfW, halfH * 0.10f);
+                path.lineTo(-halfW * 0.52f, -halfH * 0.14f);
+                path.lineTo(-halfW * 0.20f, -halfH * 0.58f);
                 break;
             case 2:
                 path.moveTo(0f, -halfH);
@@ -746,6 +751,7 @@ public class GameView extends View {
                 path.lineTo(-halfW * 0.44f, -halfH * 0.52f);
                 break;
             default:
+                // SCOUT (starter): keep original silhouette unchanged.
                 path.moveTo(0f, -halfH);
                 path.lineTo(halfW * 0.92f, halfH * 0.52f);
                 path.lineTo(halfW * 0.40f, halfH * 0.86f);
@@ -766,15 +772,39 @@ public class GameView extends View {
         canvas.drawPath(path, paint);
 
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(accentColor);
-        canvas.drawCircle(0f, -halfH * 0.18f, halfW * (index == 4 ? 0.30f : 0.24f), paint);
-        paint.setColor(0xFFE0F2FE);
-        canvas.drawCircle(-halfW * 0.06f, -halfH * 0.23f, halfW * 0.08f, paint);
+        if (index == 1) {
+            // FALCON details: canopy + wing strakes (distinct from other ships).
+            paint.setColor(accentColor);
+            path.reset();
+            path.moveTo(0f, -halfH * 0.46f);
+            path.lineTo(halfW * 0.16f, -halfH * 0.08f);
+            path.lineTo(0f, halfH * 0.12f);
+            path.lineTo(-halfW * 0.16f, -halfH * 0.08f);
+            path.close();
+            canvas.drawPath(path, paint);
+            paint.setColor(0xFFFFF7ED);
+            canvas.drawCircle(-halfW * 0.04f, -halfH * 0.16f, halfW * 0.05f, paint);
 
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(2f));
-        paint.setColor(accentColor);
-        canvas.drawLine(-halfW * 0.30f, halfH * 0.30f, halfW * 0.30f, halfH * 0.30f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1.6f));
+            paint.setColor(accentColor);
+            canvas.drawLine(-halfW * 0.82f, halfH * 0.10f, -halfW * 0.20f, halfH * 0.18f, paint);
+            canvas.drawLine(halfW * 0.82f, halfH * 0.10f, halfW * 0.20f, halfH * 0.18f, paint);
+            canvas.drawLine(-halfW * 0.30f, halfH * 0.46f, 0f, halfH * 0.58f, paint);
+            canvas.drawLine(halfW * 0.30f, halfH * 0.46f, 0f, halfH * 0.58f, paint);
+            canvas.drawLine(0f, halfH * 0.12f, 0f, halfH * 0.56f, paint);
+        } else {
+            // SCOUT/NOVA/PHANTOM/TITAN: preserve existing detail style.
+            paint.setColor(accentColor);
+            canvas.drawCircle(0f, -halfH * 0.18f, halfW * (index == 4 ? 0.30f : 0.24f), paint);
+            paint.setColor(0xFFE0F2FE);
+            canvas.drawCircle(-halfW * 0.06f, -halfH * 0.23f, halfW * 0.08f, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2f));
+            paint.setColor(accentColor);
+            canvas.drawLine(-halfW * 0.30f, halfH * 0.30f, halfW * 0.30f, halfH * 0.30f, paint);
+        }
 
         canvas.restore();
     }
