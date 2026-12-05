@@ -30,6 +30,7 @@ public class MainActivity extends Activity implements GameView.AdHost {
     private boolean interstitialLoading;
     private boolean rewardedLoading;
     private int roundsSinceInterstitial;
+    private InAppUpdater inAppUpdater;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -44,6 +45,8 @@ public class MainActivity extends Activity implements GameView.AdHost {
         });
         gameView = new GameView(this, this);
         setContentView(gameView);
+        inAppUpdater = new InAppUpdater(this);
+        inAppUpdater.checkForUpdates();
     }
 
     private void loadInterstitial() {
@@ -196,5 +199,13 @@ public class MainActivity extends Activity implements GameView.AdHost {
             gameView.pause();
         }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (inAppUpdater != null) {
+            inAppUpdater.onDestroy();
+        }
+        super.onDestroy();
     }
 }
